@@ -71,6 +71,7 @@ try {
   const userData = join(temp, 'companion-data'), companionFile = join(temp, 'companion.cjs');
   await mkdir(userData, { recursive: true, mode: 0o700 });
   await writeFile(join(userData, 'settings.json'), JSON.stringify({ countdownSeconds: 0, captureMode: 'preserved', maxAnnotations: 12, defaultDeliverAs: 'followUp' }));
+  await writeFile(join(userData, 'console-size.json'), JSON.stringify({ layout: 'timeline', width: 380, height: 400, x: monitors[0].x + 16, y: monitors[0].y + 40 }));
   await writeFile(companionFile, `require('electron').app.setPath('userData', ${JSON.stringify(userData)});require(${JSON.stringify(fileURLToPath(new URL('../app/main.cjs', import.meta.url)))});`);
   application = await _electron.launch({ executablePath: require('electron'), args: [companionFile], env: { ...env, PI_ANNOTATE_URL: bridge.url, PI_ANNOTATE_TOKEN: bridge.token }, timeout: 20000 });
   application.on('window', page => page.setDefaultTimeout(10000));
@@ -123,7 +124,7 @@ try {
   }
   async function save(page, comment, count) {
     await page.locator('#note-comment').fill(comment); await page.locator('#save-note').click();
-    await consolePage.locator('.entry').nth(count - 1).waitFor();
+    await consolePage.locator('.entry-row').nth(count - 1).waitFor();
     for (let i = 0; i < 30 && (await state()).capturing; i++) await wait(100);
     assert.equal((await state()).drafts.length, count); assert.equal(received, undefined, 'Tick must not send to Pi');
   }
@@ -136,20 +137,20 @@ try {
   }
   await checkConsole(consolePage);
   const initial = await state(); const firstId = initial.drafts[0].id;
-  await consolePage.locator('.entry').first().click();
+  if (await consolePage.locator('.entry').first().isVisible()) await consolePage.locator('.entry').first().click();
   await consolePage.locator('#entry-comment').fill('Edited annotation text, same image');
   assert.equal((await state()).drafts[0].comment, 'Edited annotation text, same image');
   const oldPreview = (await state()).drafts[0].preview;
-  let retake = await begin('.entry-row:first-child button[title="Retake and replace this annotation"]');
+  let retake = await begin('#entry-retake');
   assert.equal(await retake.page.locator('#note-comment').inputValue(), 'Edited annotation text, same image');
   await retake.page.locator('#cancel-note').click();
   await consolePage.locator('#notice').filter({ hasText: 'Existing annotations were kept' }).waitFor();
   assert.equal((await state()).drafts[0].preview, oldPreview); assert.equal((await state()).drafts[0].id, firstId);
-  retake = await begin('.entry-row:first-child button[title="Retake and replace this annotation"]'); await save(retake.page, 'Replaced screenshot and note', targets.length);
+  retake = await begin('#entry-retake'); await save(retake.page, 'Replaced screenshot and note', targets.length);
   assert.equal((await state()).drafts[0].id, firstId); assert.equal((await state()).drafts[0].comment, 'Replaced screenshot and note');
-  const appended = await begin('.entry-row:first-child button[title="Capture a new annotation using this note"]'); await save(appended.page, 'Additional annotation', targets.length + 1);
+  const appended = await begin('#entry-reuse'); await save(appended.page, 'Additional annotation', targets.length + 1);
   assert.notEqual((await state()).drafts.at(-1).id, firstId);
-  await consolePage.locator('.entry').first().click();
+  if (await consolePage.locator('.entry').first().isVisible()) await consolePage.locator('.entry').first().click();
   await artifact(consolePage, 'console.png');
   consolePage.on('dialog', () => assert.fail('Send must not open a confirmation dialog'));
   const closed = application.waitForEvent('close');

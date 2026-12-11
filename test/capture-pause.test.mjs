@@ -22,13 +22,15 @@ test('Alt held before selection prevents it from starting until release', async 
 test('Alt aborts an active selection and re-arms only after cleanup and release', async () => {
   let down = false, starts = 0;
   const firstStarted = deferred(), firstStopped = deferred();
-  const result = withCapturePause(async () => down, new AbortController().signal, async signal => {
+  const result = withCapturePause(async () => down, new AbortController().signal, async (signal, _checkpoint, _canPause, resumed) => {
     if (++starts === 1) {
+      assert.equal(resumed, false);
       firstStarted.resolve();
       try { await wait(1000, undefined, { signal }); }
       finally { firstStopped.resolve(); }
       assert.fail('the first attempt must be discarded');
     }
+    assert.equal(resumed, true, 'the restarted attempt must preserve the pre-selector frame');
     return 'new selection';
   }, options);
   await firstStarted.promise;

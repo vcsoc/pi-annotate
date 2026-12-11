@@ -13,6 +13,7 @@ const { accelerator: hyprlandAccelerator, registerShortcut: registerHyprlandShor
 const { nativeWindows, sourceForWindow } = require('./native-windows.cjs');
 const { captureMacWindow, captureMacRegion } = require('./capture-macos.cjs');
 const { hyprlandAltReader, withCapturePause } = require('./capture-pause.cjs');
+const { prepareHyprlandSurfaces } = require('./hyprland-surfaces.cjs');
 const { selection: desktopMark, pointsInApp } = require('./desktop-selection.cjs');
 const selectors = new Map(), paintedSelectors = new Set();
 const { waitForCapture, snapshotDesktop, readDisplayBounds, layoutKey } = require('./capture-wlroots.cjs');
@@ -168,13 +169,17 @@ function windowFor(page, title, bounds = { width: TOOLBAR_WIDTH, height: TOOLBAR
   const level = process.platform === 'darwin' ? 'screen-saver' : 'floating';
   win.setAlwaysOnTop(true, level);
   win.on('focus', () => { if (!win.isDestroyed()) win.setAlwaysOnTop(true, level); });
-  if (!consoleWindow) win.on('show', () => { if (page === 'desktop' && !backend) win.setBounds(bounds, false); void enforceFloating(win, backend, process.pid, bounds).catch(error => { if (!win.isDestroyed() && win.isVisible()) status(`Window positioning: ${error.message}`); }); });
+  if (!consoleWindow) win.on('show', () => {
+    if (page === 'desktop' && !backend) win.setBounds(bounds, false);
+    const focus = !passive && (page !== 'desktop' || screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id === screen.getDisplayMatching(bounds).id);
+    void enforceFloating(win, backend, process.pid, { ...bounds, focus: backend === 'hyprland' && focus }).catch(error => { if (!win.isDestroyed() && win.isVisible()) status(`Window positioning: ${error.message}`); });
+  });
   if (process.platform === 'darwin' && ['toolbar', 'desktop', 'mark', 'note', 'popup'].includes(page)) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   if (passive) win.setIgnoreMouseEvents(true);
   win.once('ready-to-show', () => {
     if (win.isDestroyed() || (page === 'desktop' && desktopBackdrop)) return;
     if (consoleWindow) { if (!busy()) void consoleState.show(); }
-    else if (passive || inactiveSelector) win.showInactive();
+    else if (passive || inactiveSelector || backend === 'hyprland') win.showInactive();
     else { win.show(); win.focus(); }
   });
   win.loadFile(join(__dirname, 'index.html'), { query: { page } });
@@ -254,7 +259,7 @@ handle('desktop-ready', event => {
   paintedSelectors.add(win);
   if (paintedSelectors.size === selectors.size) {
     for (const selector of selectors.keys()) if (!selector.isDestroyed()) selector.showInactive();
-    if (!win.isDestroyed()) win.focus();
+    if (backend !== 'hyprland' && !win.isDestroyed()) win.focus();
   }
 });
 handle('desktop-config', event => {
@@ -336,15 +341,15 @@ async function captureScreenRect(rect) {
   const ratio = source.thumbnail.getSize().width / b.width;
   return source.thumbnail.crop({ x: Math.round((rect.x - b.x) * ratio), y: Math.round((rect.y - b.y) * ratio), width: Math.round(rect.width * ratio), height: Math.round(rect.height * ratio) });
 }
-async function captureOnWlroots(signal, checkpoint, canPause) {
+async function captureOnWlroots(signal, checkpoint, canPause, resumed) {
   const kind = captureKind;
   const { targetForMark, relativeMark } = await workflow;
   const overflow = { overflow: settings.markOverflow };
   const boxes = await windowBoxes(backend, process.pid);
   if (!boxes.length) throw new Error('No application windows are available. Bring the app onscreen.');
   captureLayout = layoutKey(await readDisplayBounds(backend, { signal }));
-  if (settings.captureMode === 'preserved') {
-    // Refresh the frame after a pause: the app may have changed while Alt was held.
+  if (settings.captureMode === 'preserved' || resumed) {
+    // Preserve menus before the selector (including slurp) can take focus.
     const frame = await snapshotDesktop(backend, { decode: buffer => nativeImage.createFromBuffer(buffer), signal, checkpoint });
     captureLayout = layoutKey(frame.areas);
     const marked = await selectOnDesktop(kind, frame, { signal, canPause });
@@ -380,6 +385,7 @@ async function capture(options = {}) {
     const previous = (replaceId || copyId) && drafts.find(d => d.id === (replaceId || copyId));
     if ((replaceId || copyId) && !previous) throw new Error('Annotation no longer exists');
     if (!replaceId && drafts.length >= settings.maxAnnotations) throw new Error(`Send or remove some annotations first (${settings.maxAnnotations} per batch).`);
+    if (backend === 'hyprland') await prepareHyprlandSurfaces({ signal: captureAbort.signal });
     closeDetail();
     if (consoleState) await consoleState.hide(); else toolbar.hide();
     if (quitting || captureAbort.signal.aborted) throw new Error('Capture cancelled');
@@ -704,6 +710,7 @@ app.whenReady().then(async () => {
   try { shortcutOwner = await registerCaptureShortcut(captureShortcut()); }
   catch (error) { shortcutError = error.message; }
   if (quitting) { await releaseShortcut(shortcutOwner); return; }
+  if (backend === 'hyprland') await prepareHyprlandSurfaces().catch(error => console.error(error.message));
   toolbar = windowFor('toolbar', 'Annotate Console');
   toolbar.on('close', async event => {
     if (quitting) return;

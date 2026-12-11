@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- On Omarchy/Hyprland, opening Annotate windows no longer unmaximizes the target app. Capture selectors, the highlight, and the note are shown without compositor blur or decorations.
+- Releasing Alt preserves the app before the selector can dismiss an open context menu, including in Live mode.
+
 ## 0.9.0
 
 - On Omarchy/Hyprland with Lua key-state support, hold Alt during Capture to interact with the app without marking or taking a new screenshot. Release Alt to resume. Any unfinished mark is discarded, and Preserved frame refreshes after release.

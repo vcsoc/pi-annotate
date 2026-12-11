@@ -1,5 +1,6 @@
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
+const { STAGING } = require('./hyprland-surfaces.cjs');
 const exec = promisify(execFile);
 const placementExec = (command, args) => exec(command, args, { timeout: 1500, maxBuffer: 4 * 1024 * 1024 });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -97,7 +98,7 @@ async function ownedWindowBounds(win, backend, ownPid, run = placementExec) {
   }
   return win.getBounds();
 }
-async function enforceFloating(win, backend, ownPid, { width = TOOLBAR_WIDTH, height = TOOLBAR_HEIGHT, x, y, isCurrent = () => true } = {}) {
+async function enforceFloating(win, backend, ownPid, { width = TOOLBAR_WIDTH, height = TOOLBAR_HEIGHT, x, y, focus = false, isCurrent = () => true } = {}) {
   if (!backend) return;
   const exec = placementExec;
   const title = win.getTitle();
@@ -108,11 +109,27 @@ async function enforceFloating(win, backend, ownPid, { width = TOOLBAR_WIDTH, he
       const client = clients.find(c => c.pid === ownPid && c.title === title && c.mapped);
       if (client && /^0x[a-f0-9]+$/i.test(client.address)) {
         const selector = `address:${client.address}`;
+        // Mapping in an invisible workspace avoids Omarchy's unmaximize-on-open hook.
+        let relocate = '';
+        if (client.workspace?.name === STAGING) {
+          const monitors = JSON.parse((await exec('hyprctl', ['-j', 'monitors'])).stdout).filter(m => !m.disabled);
+          if (!isCurrent() || win.isDestroyed() || !win.isVisible()) return;
+          const monitor = monitors.find(m => {
+            const rotated = m.transform % 2 === 1;
+            return x >= m.x && y >= m.y && x < m.x + (rotated ? m.height : m.width) / m.scale && y < m.y + (rotated ? m.width : m.height) / m.scale;
+          }) || monitors.find(m => m.focused);
+          const special = monitor?.specialWorkspace?.name;
+          const target = special && special !== STAGING ? special : String(monitor?.activeWorkspace?.id || '');
+          if (!target) throw new Error('Could not find the visible workspace for the annotation window');
+          relocate = `hl.dispatch(hl.dsp.window.move({window=${JSON.stringify(selector)},workspace=${JSON.stringify(target)},follow=false})); `;
+        }
         // Current Lua dispatch API. Scoped to this exact app-owned window only.
         const position = Number.isFinite(x) && Number.isFinite(y) ? `hl.dispatch(hl.dsp.window.move({window=${JSON.stringify(selector)},x=${Math.round(x)},y=${Math.round(y)},relative=false}))` : `hl.dispatch(hl.dsp.window.center({window=${JSON.stringify(selector)}}))`;
-        const result = await exec('hyprctl', ['eval', `hl.dispatch(hl.dsp.window.float({window=${JSON.stringify(selector)},action="enable"})); hl.dispatch(hl.dsp.window.resize({window=${JSON.stringify(selector)},x=${Math.round(width)},y=${Math.round(height)},relative=false})); ${position}`]).catch(() => null);
+        const activate = focus ? `; hl.dispatch(hl.dsp.focus({window=${JSON.stringify(selector)}}))` : '';
+        const result = await exec('hyprctl', ['eval', `hl.dispatch(hl.dsp.window.float({window=${JSON.stringify(selector)},action="enable"})); hl.dispatch(hl.dsp.window.resize({window=${JSON.stringify(selector)},x=${Math.round(width)},y=${Math.round(height)},relative=false})); ${relocate}${position}${activate}`]).catch(() => null);
         if (!isCurrent() || win.isDestroyed() || !win.isVisible()) return;
         if (!result || /error|unknown|invalid/i.test(result.stdout)) {
+          if (relocate) throw new Error('Could not place the staged annotation window');
           // Compatibility for pre-Lua Hyprland; never write global window rules.
           await exec('hyprctl', ['dispatch', 'setfloating', selector]);
           await exec('hyprctl', ['dispatch', 'resizewindowpixel', `exact ${Math.round(width)} ${Math.round(height)},${selector}`]);
@@ -123,7 +140,7 @@ async function enforceFloating(win, backend, ownPid, { width = TOOLBAR_WIDTH, he
         const final = JSON.parse((await exec('hyprctl', ['-j', 'clients'])).stdout).find(c => c.address === client.address);
         // A stale placement must never unlock resizing on a newly mapped surface.
         if (!isCurrent() || win.isDestroyed() || !win.isVisible()) return;
-        if (!final || final.pid !== ownPid || final.title !== title || !final.floating) throw new Error('Hyprland did not float the annotation window');
+        if (!final || final.pid !== ownPid || final.title !== title || !final.floating || (relocate && final.workspace?.name === STAGING)) throw new Error('Hyprland did not place the annotation window');
         return;
       }
     } else if (backend === 'sway') {

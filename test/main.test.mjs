@@ -34,6 +34,8 @@ function controller(captureStubs = {}) {
       const deny = async () => { throw new Error('Native desktop calls are forbidden in non-GUI controller tests'); };
       if (name === 'electron') return electron;
       if (name === './capture-adapters.cjs') return { ...require(name), windowBoxes: captureStubs.windowBoxes || deny, selectRegion: captureStubs.selectRegion || deny, enforceFloating: deny, workAreas: captureStubs.workAreas || deny };
+      if (name === './hyprland-surfaces.cjs') return { ...require(name), prepareHyprlandSurfaces: async () => true };
+      if (name === './capture-pause.cjs' && captureStubs.resumeAfterAlt) return { ...require(name), withCapturePause: (_reader, signal, run) => run(signal, async () => {}, true, true) };
       if (name === './capture-wlroots.cjs') return { ...require(name), snapshotDesktop: captureStubs.snapshotDesktop || deny, readDisplayBounds: captureStubs.readDisplayBounds || deny, waitForCapture: captureStubs.waitForCapture || require(name).waitForCapture };
       if (name === './hyprland-shortcut.cjs' && captureStubs.registerShortcut) return { ...require(name), registerShortcut: captureStubs.registerShortcut };
       if (name === './settings.cjs') return { ...require(name), saveSettings: captureStubs.saveSettings || require(name).saveSettings };
@@ -175,8 +177,9 @@ test('untrusted IPC sender cannot read or change the Console', async () => {
   await assert.rejects(c.invoke('state', [], { webContents: { mainFrame: {} } }), /Untrusted window/);
 });
 
-for (const mode of ['live', 'preserved']) for (const kind of ['rectangle', 'freehand']) {
+for (const mode of ['live', 'preserved', 'live after Alt']) for (const kind of ['rectangle', 'freehand']) {
   test(`${mode} ${kind} uses the expected capture order and retains the full app`, async () => {
+    const preserves = mode !== 'live';
     const calls = [], areas = [{ x: 0, y: 0, width: 1920, height: 1080 }];
     const target = { x: 0, y: 0, width: 640, height: 420, label: 'Test app' };
     const region = { x: 100, y: 100, width: 200, height: 100 };
@@ -186,19 +189,20 @@ for (const mode of ['live', 'preserved']) for (const kind of ['rectangle', 'free
     const c = controller({
       windowBoxes: async () => [target], readDisplayBounds: async () => areas,
       snapshotDesktop: async () => { calls.push('snapshot'); return frame; },
+      resumeAfterAlt: mode === 'live after Alt',
       selectRegion: async () => { calls.push('slurp'); return region; },
       execFile: (command, args, options, callback) => { calls.push(command); assert.equal(command, 'grim'); assert.ok(args.includes('0,0 640x420')); callback(null, { stdout: Buffer.from(png(), 'base64') }); },
       decode: () => image,
     });
-    c.context.mode = mode;
-    c.context.selectMock = async (_kind, backdrop) => { calls.push('desktop'); assert.equal(Boolean(backdrop), mode === 'preserved'); return marked; };
+    c.context.mode = mode === 'live after Alt' ? 'live' : mode;
+    c.context.selectMock = async (_kind, backdrop) => { calls.push('desktop'); assert.equal(Boolean(backdrop), preserves); return marked; };
     c.evaluate('settings.captureMode = mode; settings.countdownSeconds = 0; selectOnDesktop = selectMock; openLiveNote = async () => {};');
     await c.evaluate(`capture({ kind: '${kind}' })`);
     assert.ok(c.evaluate('frozen'), c.evaluate('lastNotice'));
     assert.equal(c.evaluate('frozen.size.width'), 640);
     assert.equal(c.evaluate('frozen.size.height'), 420);
     assert.equal(c.evaluate('frozen.kind'), kind);
-    assert.deepEqual(calls, mode === 'preserved' ? ['snapshot', 'desktop', 'crop'] : [kind === 'rectangle' ? 'slurp' : 'desktop', 'grim']);
+    assert.deepEqual(calls, preserves ? ['snapshot', 'desktop', 'crop'] : [kind === 'rectangle' ? 'slurp' : 'desktop', 'grim']);
     assert.equal(c.submissions.length, 0);
   });
 }

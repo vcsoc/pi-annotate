@@ -32,13 +32,15 @@ function hyprlandAltReader({ XDG_RUNTIME_DIR, HYPRLAND_INSTANCE_SIGNATURE } = pr
   });
 }
 
-async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 100 } = {}) {
+async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 34 } = {}) {
   const noPause = () => signal.throwIfAborted();
   if (!readAlt) return run(signal, noPause, false);
   let held = await readAlt(signal);
   if (held === null) return run(signal, noPause, false);
+  let resumed = false;
   for (;;) {
     if (held) {
+      resumed = true;
       // Allow an Alt-modified click to finish before remapping the selector.
       do {
         while (held) {
@@ -69,7 +71,7 @@ async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 
       }
     })().catch(error => { if (!active.aborted) attempt.abort(error); });
     try {
-      const result = await run(active, checkpoint, true);
+      const result = await run(active, checkpoint, true, resumed);
       await checkpoint();
       return result;
     } catch (error) {

@@ -57,7 +57,8 @@ function consolePlacement(win, { bounds, backend, areas, readBounds, float, save
         win.setMaximumSize(current.width, current.height);
       }
       win.setBounds(current);
-      win.show();
+      // Hyprland may still have the window on its hidden staging workspace.
+      if (backend === 'hyprland' && win.showInactive) win.showInactive(); else win.show();
       if (backend) await float({ ...current, isCurrent });
       if (!isCurrent() || !win.isVisible()) return;
       if (backend) {
