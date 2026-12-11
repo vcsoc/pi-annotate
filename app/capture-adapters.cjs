@@ -49,9 +49,13 @@ function selectRegion(boxes, { signal, timeout = 120000 } = {}) {
     child.stderr.on('data', chunk => errors = (errors + chunk).slice(-1000));
     child.stdin.on('error', () => {});
     child.stdin.end(boxes.map(box => `${geometry(box)} ${cleanLabel(box.label)}`).join('\n') + (boxes.length ? '\n' : ''));
-    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('error', error => {
+      // A paused attempt must wait for slurp to release its compositor surface.
+      if (error.name !== 'AbortError') { clearTimeout(timer); reject(error); }
+    });
     child.on('close', code => {
       clearTimeout(timer);
+      if (signal?.aborted) { reject(signal.reason); return; }
       if (code !== 0) { const error = new Error(output.trim() ? errors || 'Selection failed' : 'Capture cancelled'); error.code = 'CAPTURE_CANCELLED'; reject(error); return; }
       try { resolve(parseGeometry(output)); } catch (error) { reject(error); }
     });

@@ -30,13 +30,14 @@ async function readDisplayBounds(backend, { signal, run = exec } = {}) {
     : await run('swaymsg', ['-t', 'get_outputs', '-r'], options);
   return displayBounds(backend, JSON.parse(response.stdout));
 }
-async function snapshotDesktop(backend, { decode, signal, run = exec }) {
+async function snapshotDesktop(backend, { decode, signal, checkpoint, run = exec }) {
   if (!['hyprland', 'sway'].includes(backend)) throw new Error('Unsupported preserved capture backend');
   signal?.throwIfAborted();
   const options = { timeout: 15000, maxBuffer: 64 * 1024 * 1024, signal };
   const areas = await readDisplayBounds(backend, { signal, run }), bounds = desktopBounds(areas);
   // Fixed scale gives one pixel per compositor logical coordinate on mixed-DPI
   // displays, independent of grim's default highest-output-scale behavior.
+  if (checkpoint) await checkpoint();
   const shot = await run('grim', ['-s', '1', '-g', `${bounds.x},${bounds.y} ${bounds.width}x${bounds.height}`, '-'], { ...options, encoding: 'buffer' });
   signal?.throwIfAborted();
   const image = decode(shot.stdout), size = image.getSize();

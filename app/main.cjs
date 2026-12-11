@@ -12,12 +12,13 @@ const { PILL_SIZES, TIMELINE_MIN, DETAIL_SIZE, layoutBounds, besideBounds } = re
 const { accelerator: hyprlandAccelerator, registerShortcut: registerHyprlandShortcut } = require('./hyprland-shortcut.cjs');
 const { nativeWindows, sourceForWindow } = require('./native-windows.cjs');
 const { captureMacWindow, captureMacRegion } = require('./capture-macos.cjs');
+const { hyprlandAltReader, withCapturePause } = require('./capture-pause.cjs');
 const { selection: desktopMark, pointsInApp } = require('./desktop-selection.cjs');
 const selectors = new Map(), paintedSelectors = new Set();
 const { waitForCapture, snapshotDesktop, readDisplayBounds, layoutKey } = require('./capture-wlroots.cjs');
 const { DEFAULTS, validateSettings, loadSettings, saveSettings } = require('./settings.cjs');
 let settings = { ...DEFAULTS }, lastNotice = '', captureLayout;
-let finishDesktop, cancelDesktop, desktopKind, desktopBackdrop;
+let finishDesktop, cancelDesktop, desktopKind, desktopBackdrop, desktopCanPause;
 app.setName('Pi Annotate');
 app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal');
 const base = process.env.PI_ANNOTATE_URL, token = process.env.PI_ANNOTATE_TOKEN;
@@ -28,6 +29,7 @@ let runtime;
 try { runtime = runtimeFor(process.platform, process.env); }
 catch (error) { console.error(error.message); process.exit(1); }
 const { wayland, backend, ozone } = runtime;
+const readCaptureAlt = backend === 'hyprland' ? hyprlandAltReader() : undefined;
 if (ozone) app.commandLine.appendSwitch('ozone-platform', ozone);
 // GTK text-scaling-factor was leaking into Electron's Wayland surface DPR
 // (0.90625 on the reported desktop), leaving an unpainted strip inside the WM
@@ -208,26 +210,27 @@ async function openLiveNote(region) {
   noteWindow = windowFor('note', 'Annotate Note', frozen.noteBounds);
   const win = noteWindow; win.on('closed', () => { if (noteWindow === win) finishCapture('Capture cancelled. Existing annotations were kept.'); });
 }
-async function selectOnDesktop(kind, backdrop) {
+async function selectOnDesktop(kind, backdrop, { signal = captureAbort.signal, canPause = false } = {}) {
   const areas = backdrop ? backdrop.areas : backend ? await workAreas(backend) : screen.getAllDisplays().map(d => d.bounds);
-  if (quitting || captureAbort?.signal.aborted) throw new Error('Capture cancelled');
+  signal.throwIfAborted();
+  if (quitting) throw new Error('Capture cancelled');
   if (!areas.length) throw new Error('No displays are available');
-  desktopKind = kind; desktopBackdrop = backdrop;
+  desktopKind = kind; desktopBackdrop = backdrop; desktopCanPause = canPause;
   return new Promise((resolve, reject) => {
     const abort = () => finish(new Error('Capture cancelled'));
     let escapeRegistered = false;
     const timer = setTimeout(() => finish(new Error('Capture selection timed out')), 120000);
     const finish = (error, result) => {
       if (finishDesktop !== finish) return;
-      finishDesktop = cancelDesktop = desktopBackdrop = undefined; clearTimeout(timer);
+      finishDesktop = cancelDesktop = desktopBackdrop = desktopCanPause = undefined; clearTimeout(timer);
       if (escapeRegistered) globalShortcut.unregister('Escape');
-      captureAbort?.signal.removeEventListener('abort', abort);
+      signal.removeEventListener('abort', abort);
       const closing = [...selectors.keys()]; selectors.clear(); paintedSelectors.clear();
       for (const win of closing) if (!win.isDestroyed()) win.destroy();
       if (error) reject(error); else resolve(result);
     };
     finishDesktop = finish; cancelDesktop = abort;
-    captureAbort.signal.addEventListener('abort', abort, { once: true });
+    signal.addEventListener('abort', abort, { once: true });
     try {
       // Non-key macOS panels receive mouse input without activating Annotate.
       // They cannot receive keyboard Escape, so own it only during selection.
@@ -257,7 +260,7 @@ handle('desktop-ready', event => {
 handle('desktop-config', event => {
   const win = selectorFor(event); if (!win) throw new Error('No desktop selection');
   const bounds = selectors.get(win);
-  return { bounds, kind: desktopKind, background: desktopBackdrop?.preview(bounds) };
+  return { bounds, kind: desktopKind, canPause: desktopCanPause, background: desktopBackdrop?.preview(bounds) };
 });
 handle('desktop-kind', (event, kind) => {
   // Switch between Area and Freehand while marking on the live application.
@@ -333,6 +336,40 @@ async function captureScreenRect(rect) {
   const ratio = source.thumbnail.getSize().width / b.width;
   return source.thumbnail.crop({ x: Math.round((rect.x - b.x) * ratio), y: Math.round((rect.y - b.y) * ratio), width: Math.round(rect.width * ratio), height: Math.round(rect.height * ratio) });
 }
+async function captureOnWlroots(signal, checkpoint, canPause) {
+  const kind = captureKind;
+  const { targetForMark, relativeMark } = await workflow;
+  const overflow = { overflow: settings.markOverflow };
+  const boxes = await windowBoxes(backend, process.pid);
+  if (!boxes.length) throw new Error('No application windows are available. Bring the app onscreen.');
+  captureLayout = layoutKey(await readDisplayBounds(backend, { signal }));
+  if (settings.captureMode === 'preserved') {
+    // Refresh the frame after a pause: the app may have changed while Alt was held.
+    const frame = await snapshotDesktop(backend, { decode: buffer => nativeImage.createFromBuffer(buffer), signal, checkpoint });
+    captureLayout = layoutKey(frame.areas);
+    const marked = await selectOnDesktop(kind, frame, { signal, canPause });
+    const { region } = marked;
+    const choice = targetForMark(region, boxes, { ...overflow, start: marked.points[0] });
+    const points = await markPoints(choice, marked.kind, target => pointsInApp(marked.points, target));
+    return { kind: marked.kind, region, liveMarkPoints: pointsInApp(marked.points, region), image: frame.crop(choice.target), source: `${overflowLabel(choice, choice.app)} (preserved before marking)`, needsAppBounds: false, points };
+  }
+  // Live is the default: take evidence after marking, not before.
+  let region, marked;
+  await checkpoint();
+  if (kind === 'rectangle') {
+    try { region = await selectRegion(boxes, { signal }); }
+    catch (error) { if (error.code === 'ENOENT') throw new Error('Install slurp to mark directly on the live desktop.'); throw error; }
+  } else {
+    marked = await selectOnDesktop(kind, undefined, { signal, canPause });
+    region = marked.region;
+  }
+  const choice = targetForMark(region, await windowBoxes(backend, process.pid), { ...overflow, start: marked?.points[0] || [region.x, region.y] });
+  const points = await markPoints(choice, marked?.kind || kind, target => marked ? pointsInApp(marked.points, target) : relativeMark(region, target));
+  await waitForCapture(150, signal); // Remove selector surfaces before taking the evidence image.
+  await checkpoint();
+  const shot = await exec('grim', ['-s', '1', '-g', geometry(choice.target), '-'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15000, signal });
+  return { kind: marked?.kind || kind, region, liveMarkPoints: marked && pointsInApp(marked.points, region), image: nativeImage.createFromBuffer(shot.stdout), source: overflowLabel(choice, choice.app), needsAppBounds: false, points };
+}
 async function capture(options = {}) {
   if (busy()) return;
   capturing = true; captureAbort = new AbortController(); changed();
@@ -353,38 +390,8 @@ async function capture(options = {}) {
     if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') throw new Error('Allow Pi Annotate/Electron in System Settings → Privacy & Security → Screen Recording, then restart /annotate.');
     let result, region, liveMarkPoints;
     if (backend) {
-      const boxes = await windowBoxes(backend, process.pid);
-      if (!boxes.length) throw new Error('No application windows are available. Bring the app onscreen.');
-      captureLayout = layoutKey(await readDisplayBounds(backend, { signal: captureAbort.signal }));
-      const { targetForMark, relativeMark } = await workflow;
-      const overflow = { overflow: settings.markOverflow };
-      if (settings.captureMode === 'preserved') {
-        // Preserve menus before selector focus; evidence and backdrop share one frame.
-        const frame = await snapshotDesktop(backend, { decode: buffer => nativeImage.createFromBuffer(buffer), signal: captureAbort.signal });
-        captureLayout = layoutKey(frame.areas);
-        const marked = await selectOnDesktop(kind, frame);
-        region = marked.region;
-        const choice = targetForMark(region, boxes, { ...overflow, start: marked.points[0] });
-        const points = await markPoints(choice, marked.kind, target => pointsInApp(marked.points, target));
-        liveMarkPoints = pointsInApp(marked.points, region);
-        result = { kind: marked.kind, image: frame.crop(choice.target), source: `${overflowLabel(choice, choice.app)} (preserved before marking)`, needsAppBounds: false, points };
-      } else {
-        // Live is the default: no frozen backdrop; take evidence after marking.
-        let marked;
-        if (kind === 'rectangle') {
-          try { region = await selectRegion(boxes, { signal: captureAbort.signal }); }
-          catch (error) { if (error.code === 'ENOENT') throw new Error('Install slurp to mark directly on the live desktop.'); throw error; }
-        } else {
-          marked = await selectOnDesktop(kind);
-          region = marked.region;
-          liveMarkPoints = pointsInApp(marked.points, region);
-        }
-        const choice = targetForMark(region, await windowBoxes(backend, process.pid), { ...overflow, start: marked?.points[0] || [region.x, region.y] });
-        const points = await markPoints(choice, marked?.kind || kind, target => marked ? pointsInApp(marked.points, target) : relativeMark(region, target));
-        await delay(150); // Remove selector surfaces before taking the evidence image.
-        const shot = await exec('grim', ['-s', '1', '-g', geometry(choice.target), '-'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15000, signal: captureAbort.signal });
-        result = { kind: marked?.kind || kind, image: nativeImage.createFromBuffer(shot.stdout), source: overflowLabel(choice, choice.app), needsAppBounds: false, points };
-      }
+      result = await withCapturePause(readCaptureAlt, captureAbort.signal, captureOnWlroots);
+      ({ region, liveMarkPoints } = result);
     } else {
       if (wayland && !backend) throw new Error('This Wayland compositor does not expose the window geometry/overlay placement needed for direct desktop marking. A compositor integration is required; Annotate will not silently switch to a different editor workflow.');
       // Resolve permission and window availability before covering the desktop.

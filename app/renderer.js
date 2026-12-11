@@ -19,6 +19,8 @@ if (page === 'desktop') {
     $('desktop').prepend(backdrop);
     $('desktop-hint').firstChild.textContent = 'Screen preserved — mark the area, then add a note. ';
   }
+  if (config.canPause) $('desktop-hint').firstChild.textContent += ' · Hold Alt to interact with the app ';
+  const isPausing = event => config.canPause && (event.altKey || event.getModifierState('AltGraph'));
   let drawing = false, points = [];
   function render(mark) {
     // Selection surfaces need only a lightweight outline, not Retina-sized
@@ -31,20 +33,23 @@ if (page === 'desktop') {
   const progress = () => { render({ kind: config.kind, points }); if (points.length >= 2) void api.desktopMark(points).catch(() => {}); };
   api.onDesktopProgress(render); render();
   if (config.background) requestAnimationFrame(() => requestAnimationFrame(() => { void api.desktopReady().catch(report); }));
-  canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; drawing = true; points = [point(e)]; canvas.setPointerCapture(e.pointerId); progress(); });
+  const discard = () => { drawing = false; points = []; render(); };
+  canvas.addEventListener('pointerdown', e => { if (e.button !== 0 || isPausing(e)) return; drawing = true; points = [point(e)]; canvas.setPointerCapture(e.pointerId); progress(); });
   canvas.addEventListener('pointermove', e => {
     if (!drawing) return;
+    if (isPausing(e)) { canvas.releasePointerCapture(e.pointerId); discard(); return; }
     if (config.kind === 'rectangle') points[1] = point(e);
     else if (points.length < 999 && Math.hypot(...point(e).map((n, i) => n - points.at(-1)[i])) >= 2) points.push(point(e));
     progress();
   });
   canvas.addEventListener('pointerup', e => {
     if (!drawing) return; drawing = false;
-    if (config.kind === 'rectangle') points[1] = point(e); else points.push(point(e));
     canvas.releasePointerCapture(e.pointerId);
+    if (isPausing(e)) { discard(); return; }
+    if (config.kind === 'rectangle') points[1] = point(e); else points.push(point(e));
     void api.desktopMark(points, true).catch(report);
   });
-  canvas.addEventListener('pointercancel', () => { drawing = false; points = []; render(); });
+  canvas.addEventListener('pointercancel', discard);
   // Area/Freehand can be switched while marking; every display follows the choice.
   const showKind = kind => {
     config.kind = kind; drawing = false; points = []; render();
@@ -53,11 +58,12 @@ if (page === 'desktop') {
   api.onDesktopKind(showKind); showKind(config.kind);
   for (const tool of ['rectangle', 'freehand']) {
     $(`desktop-${tool}`).addEventListener('pointerdown', e => e.stopPropagation());
-    action(`desktop-${tool}`, () => api.desktopKind(tool));
+    $(`desktop-${tool}`).addEventListener('click', e => { if (!isPausing(e)) void api.desktopKind(tool).catch(report); });
   }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') void api.cancel().catch(report);
-    else if (!drawing && (e.key === 'a' || e.key === 'f')) void api.desktopKind(e.key === 'a' ? 'rectangle' : 'freehand').catch(report);
+    else if (drawing && isPausing(e)) discard();
+    else if (!drawing && !isPausing(e) && (e.key === 'a' || e.key === 'f')) void api.desktopKind(e.key === 'a' ? 'rectangle' : 'freehand').catch(report);
   });
 }
 if (page === 'mark') {

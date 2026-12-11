@@ -140,10 +140,10 @@ test('Send binds to the visible destination and refuses stale or offline selecti
   assert.equal(c.submissions[0].targetId, 'new-target');
 });
 test('Omarchy marks the live desktop before taking whole-app evidence, without a screenshot backdrop', () => {
-  const branch = source.slice(source.indexOf('        // Live is the default:'), source.indexOf('    } else {\n      if (wayland'));
-  assert.doesNotMatch(branch, /snapshotDesktop|frame\.crop|selectOnDesktop\(kind,/);
+  const branch = source.slice(source.indexOf('  // Live is the default:'), source.indexOf('async function capture(options'));
+  assert.doesNotMatch(branch, /snapshotDesktop|frame\.crop/);
   assert.ok(branch.indexOf('await selectRegion') < branch.indexOf("await exec('grim'"));
-  assert.match(branch, /await selectOnDesktop\(kind\)/);
+  assert.match(branch, /await selectOnDesktop\(kind, undefined, \{ signal, canPause \}\)/);
   assert.match(branch, /geometry\(choice\.target\)/);
 });
 test('Console Capture uses the one-second default and configurable countdown', async () => {
