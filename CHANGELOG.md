@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2
+
+- The Console shows the Annotate version in a footer, and in the Settings credit line.
+- Alt pause: while Alt is held, Annotate keeps refreshing a frozen desktop frame. After release it marks on the last frame taken entirely while Alt was down. Releasing Alt is a key event that makes many apps close context menus and hide tooltips, so a frame taken after release often missed them.
+
 ## 0.9.1
 
 - On Omarchy/Hyprland, opening Annotate windows no longer unmaximizes the target app. Capture selectors, the highlight, and the note are shown without compositor blur or decorations.

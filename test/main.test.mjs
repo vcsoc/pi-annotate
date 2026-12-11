@@ -344,3 +344,7 @@ test('Send forwards both visible destination and mode; invalid modes keep drafts
   await c.invoke('send', ['target'], c.consoleWindow);
   assert.equal(c.submissions[0].targetId, 'target'); assert.equal(c.submissions[0].deliverAs, 'steer');
 });
+test('state reports the package version, not Electron\'s', async () => {
+  const c = controller();
+  assert.equal((await c.invoke('state')).version, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+});

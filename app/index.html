@@ -43,7 +43,7 @@
       </fieldset>
     </div>
     <div class="settings-actions"><p id="settings-status" role="status"></p><button id="cancel-settings">Cancel</button><button id="save-settings" class="primary">Save settings</button></div>
-    <footer class="developer-credit"><span>Developed by Chris Visser</span><a id="developer-link" href="https://github.com/vcsoc">github.com/vcsoc</a></footer>
+    <footer class="developer-credit"><span>Developed by Chris Visser · <span id="settings-version" class="app-version"></span></span><a id="developer-link" href="https://github.com/vcsoc">github.com/vcsoc</a></footer>
   </div>
   <div id="console-body">
     <nav id="drafts" aria-label="Saved annotations"></nav>
@@ -51,6 +51,7 @@
     <div id="detail" hidden><img id="entry-image" alt="Complete application screenshot with the marked area highlighted" title="Double-click to open beside the Console"><textarea id="entry-comment" rows="3" maxlength="8000" aria-label="Selected annotation text" placeholder="Annotation text"></textarea><div class="detail-actions"><button id="entry-retake" title="Retake and replace this annotation">↻ Retake</button><button id="entry-reuse" title="Capture a new annotation using this note">⊕ Reuse</button><button id="entry-marks" title="Open the annotation to add numbered marks">＋ Mark</button><button id="entry-remove" class="danger" title="Delete this annotation">Remove</button><span id="entry-count" class="muted"></span></div></div>
   </div>
   <footer id="privacy-warning">⚠ Send shares all annotations with the selected Pi session. Each image includes the <strong>entire application</strong> with your area highlighted. Review the full screenshots for sensitive information first.</footer>
+  <footer id="console-footer"><span id="app-version" class="app-version" title="Pi Annotate version"></span></footer>
 </section>
 <section id="popup" hidden>
   <header class="drag popup-head"><button id="detail-prev" class="nav" aria-label="Previous annotation">‹</button><strong id="detail-title">Annotation</strong><span id="detail-meta" class="muted ellipsis"></span><button id="detail-next" class="nav" aria-label="Next annotation">›</button><button id="detail-close" class="nav" aria-label="Close annotation detail">×</button></header>

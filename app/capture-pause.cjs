@@ -32,15 +32,38 @@ function hyprlandAltReader({ XDG_RUNTIME_DIR, HYPRLAND_INSTANCE_SIGNATURE } = pr
   });
 }
 
-async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 34 } = {}) {
+// While Alt is held, keep refreshing a desktop frame in the background. Releasing
+// Alt is itself a key event that makes many apps close context menus and hide
+// tooltips, so a frame taken after release can miss them. A frame counts only if
+// Alt was held both before and after it was taken.
+function holdSnapshots(snapshot, readAlt, signal, { delay = 120, gap = 150 } = {}) {
+  if (!snapshot) return { stop: async () => undefined };
+  const controller = new AbortController(), active = AbortSignal.any([signal, controller.signal]);
+  let latest;
+  const loop = (async () => {
+    await wait(delay, undefined, { signal: active }); // Let paused selector surfaces unmap first.
+    while (!active.aborted) {
+      if (await readAlt(active) !== true) return;
+      const frame = await snapshot(active);
+      if (await readAlt(active) !== true) return; // Released mid-shot: the popup may already be gone.
+      latest = frame;
+      await wait(gap, undefined, { signal: active });
+    }
+  })().catch(() => {});
+  return { stop: async () => { controller.abort(); await loop; return latest; } };
+}
+
+async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 34, snapshot, snapshotDelay, snapshotGap } = {}) {
   const noPause = () => signal.throwIfAborted();
   if (!readAlt) return run(signal, noPause, false);
   let held = await readAlt(signal);
   if (held === null) return run(signal, noPause, false);
-  let resumed = false;
+  let resumed = false, frame;
   for (;;) {
     if (held) {
       resumed = true;
+      const frames = holdSnapshots(snapshot, readAlt, signal, { delay: snapshotDelay, gap: snapshotGap });
+      try {
       // Allow an Alt-modified click to finish before remapping the selector.
       do {
         while (held) {
@@ -52,6 +75,7 @@ async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 
         held = await readAlt(signal);
         if (held === null) throw new Error('Hyprland no longer reports Alt state. Try Capture again.');
       } while (held);
+      } finally { frame = await frames.stop(); }
     }
     signal.throwIfAborted();
     const attempt = new AbortController();
@@ -71,7 +95,7 @@ async function withCapturePause(readAlt, signal, run, { interval = 20, settle = 
       }
     })().catch(error => { if (!active.aborted) attempt.abort(error); });
     try {
-      const result = await run(active, checkpoint, true, resumed);
+      const result = await run(active, checkpoint, true, resumed, frame);
       await checkpoint();
       return result;
     } catch (error) {

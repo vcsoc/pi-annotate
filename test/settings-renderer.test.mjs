@@ -112,3 +112,7 @@ test('command pill design: tray and settings request fixed window sizes', async 
   await r.handlers.get('cancel-settings')(); assert.equal(r.sizes.at(-1), 'expanded');
   await r.handlers.get('tray-toggle')(); assert.equal(r.sizes.at(-1), 'collapsed');
 });
+test('the Console footer and Settings show the app version', async () => {
+  const r = await renderer(); r.state.version = '9.9.9'; await r.refresh();
+  assert.equal(r.$('app-version').textContent, 'v9.9.9'); assert.equal(r.$('settings-version').textContent, 'v9.9.9');
+});

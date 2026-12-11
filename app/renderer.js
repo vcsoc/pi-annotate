@@ -132,6 +132,7 @@ if (page === 'toolbar') {
     try {
       state = await api.state(); const disabled = state.sending || state.capturing || state.updatingShortcut || changingTarget;
       applyLayout(state.settings.consoleLayout === 'pill' ? 'pill' : 'timeline');
+      for (const id of ['app-version', 'settings-version']) $(id).textContent = state.version ? `v${state.version}` : '';
       if (state.captureKind && appliedKind !== state.captureKind) { $('capture-kind').value = appliedKind = state.captureKind; }
       const seconds = state.settings?.countdownSeconds ?? 1;
       $('capture').textContent = seconds ? `＋ Capture (${seconds}s)` : '＋ Capture';

@@ -80,3 +80,30 @@ test('desktops without Alt state retain existing capture behavior', async () => 
     assert.equal(result, 'selection');
   }
 });
+
+test('frame taken while Alt is held is used after release, so menus and tooltips survive', async () => {
+  let down = true, shots = 0;
+  const shotTaken = deferred();
+  const snapshot = async () => { shots++; shotTaken.resolve(); return `frame-${shots}`; };
+  const result = withCapturePause(async () => down, new AbortController().signal, async (_signal, _checkpoint, _canPause, resumed, frame) => ({ resumed, frame }), { ...options, snapshot, snapshotDelay: 1, snapshotGap: 2 });
+  await shotTaken.promise; await wait(10);
+  down = false;
+  const { resumed, frame } = await result;
+  assert.equal(resumed, true);
+  assert.match(frame, /^frame-\d+$/);
+});
+
+test('a frame finished after Alt was released is discarded', async () => {
+  let down = true;
+  const started = deferred(), finish = deferred();
+  const snapshot = async () => { started.resolve(); await finish.promise; return 'late'; };
+  const result = withCapturePause(async () => down, new AbortController().signal, async (_s, _c, _p, _r, frame) => frame, { ...options, snapshot, snapshotDelay: 1 });
+  await started.promise;
+  down = false; finish.resolve();
+  assert.equal(await result, undefined);
+});
+
+test('without a held frame the capture falls back to snapshotting after release', async () => {
+  const result = await withCapturePause(async () => false, new AbortController().signal, async (_s, _c, _p, resumed, frame) => [resumed, frame], { ...options, snapshot: async () => 'never' });
+  assert.deepEqual(result, [false, undefined]);
+});

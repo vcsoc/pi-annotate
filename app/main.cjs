@@ -16,6 +16,8 @@ const { hyprlandAltReader, withCapturePause } = require('./capture-pause.cjs');
 const { prepareHyprlandSurfaces } = require('./hyprland-surfaces.cjs');
 const { selection: desktopMark, pointsInApp } = require('./desktop-selection.cjs');
 const selectors = new Map(), paintedSelectors = new Set();
+// Annotate's own version (app.getVersion() can report Electron's when launched as app/main.cjs).
+const appVersion = require('../package.json').version;
 const { waitForCapture, snapshotDesktop, readDisplayBounds, layoutKey } = require('./capture-wlroots.cjs');
 const { DEFAULTS, validateSettings, loadSettings, saveSettings } = require('./settings.cjs');
 let settings = { ...DEFAULTS }, lastNotice = '', captureLayout;
@@ -341,7 +343,7 @@ async function captureScreenRect(rect) {
   const ratio = source.thumbnail.getSize().width / b.width;
   return source.thumbnail.crop({ x: Math.round((rect.x - b.x) * ratio), y: Math.round((rect.y - b.y) * ratio), width: Math.round(rect.width * ratio), height: Math.round(rect.height * ratio) });
 }
-async function captureOnWlroots(signal, checkpoint, canPause, resumed) {
+async function captureOnWlroots(signal, checkpoint, canPause, resumed, heldFrame) {
   const kind = captureKind;
   const { targetForMark, relativeMark } = await workflow;
   const overflow = { overflow: settings.markOverflow };
@@ -350,7 +352,9 @@ async function captureOnWlroots(signal, checkpoint, canPause, resumed) {
   captureLayout = layoutKey(await readDisplayBounds(backend, { signal }));
   if (settings.captureMode === 'preserved' || resumed) {
     // Preserve menus before the selector (including slurp) can take focus.
-    const frame = await snapshotDesktop(backend, { decode: buffer => nativeImage.createFromBuffer(buffer), signal, checkpoint });
+    // After an Alt pause, prefer the frame taken while Alt was still held: releasing
+    // Alt can close context menus and tooltips before a new frame could be taken.
+    const frame = heldFrame || await snapshotDesktop(backend, { decode: buffer => nativeImage.createFromBuffer(buffer), signal, checkpoint });
     captureLayout = layoutKey(frame.areas);
     const marked = await selectOnDesktop(kind, frame, { signal, canPause });
     const { region } = marked;
@@ -396,7 +400,9 @@ async function capture(options = {}) {
     if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') throw new Error('Allow Pi Annotate/Electron in System Settings → Privacy & Security → Screen Recording, then restart /annotate.');
     let result, region, liveMarkPoints;
     if (backend) {
-      result = await withCapturePause(readCaptureAlt, captureAbort.signal, captureOnWlroots);
+      result = await withCapturePause(readCaptureAlt, captureAbort.signal, captureOnWlroots, {
+        snapshot: signal => snapshotDesktop(backend, { decode: buffer => nativeImage.createFromBuffer(buffer), signal }),
+      });
       ({ region, liveMarkPoints } = result);
     } else {
       if (wayland && !backend) throw new Error('This Wayland compositor does not expose the window geometry/overlay placement needed for direct desktop marking. A compositor integration is required; Annotate will not silently switch to a different editor workflow.');
@@ -448,7 +454,7 @@ handle('target', async (event, id) => {
   routeState = { ...routeState, ...next, available: true }; info.project = next.selected.project; changed();
   await refreshTargets();
 });
-handle('state', () => ({ settings: { ...settings }, preservedCaptureAvailable: Boolean(backend), notice: lastNotice, project: info.project, destinationId: routeState?.selected.id || '', destinations: routeState?.targets || [{ id: '', project: info.project, session: info.session || '', name: 'current session' }], destinationAvailable: routeState?.available !== false, shortcut: captureShortcut(), defaultShortcut: defaultShortcut(), shortcutReady: shortcutReady(), shortcutGlobal: Boolean(shortcutOwner?.global), updatingShortcut, selectedId, detailId, pillMode, sending, capturing: capturing || Boolean(frozen), backend: backend || (wayland ? 'portal' : 'native'), captureKind, drafts: drafts.map(({ image, base, ...item }) => ({ ...item, marks: marksOf(item), ready: marksOf(item).every(mark => mark.comment.trim()), preview: nativeImage.createFromDataURL('data:image/png;base64,' + image).resize({ width: 700 }).toDataURL() })) }));
+handle('state', () => ({ version: appVersion, settings: { ...settings }, preservedCaptureAvailable: Boolean(backend), notice: lastNotice, project: info.project, destinationId: routeState?.selected.id || '', destinations: routeState?.targets || [{ id: '', project: info.project, session: info.session || '', name: 'current session' }], destinationAvailable: routeState?.available !== false, shortcut: captureShortcut(), defaultShortcut: defaultShortcut(), shortcutReady: shortcutReady(), shortcutGlobal: Boolean(shortcutOwner?.global), updatingShortcut, selectedId, detailId, pillMode, sending, capturing: capturing || Boolean(frozen), backend: backend || (wayland ? 'portal' : 'native'), captureKind, drafts: drafts.map(({ image, base, ...item }) => ({ ...item, marks: marksOf(item), ready: marksOf(item).every(mark => mark.comment.trim()), preview: nativeImage.createFromDataURL('data:image/png;base64,' + image).resize({ width: 700 }).toDataURL() })) }));
 handle('settings', async (event, value) => {
   if (event.sender !== toolbar?.webContents) throw new Error('Only the Console can change settings');
   requireIdle();

@@ -78,7 +78,7 @@
 #settings .switch-row input:disabled+.switch{opacity:.45}
 
 /* ---------- Timeline feed (default): narrow panel ---------- */
-.layout-timeline{grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto;grid-template-areas:"header header header" "capture capture capture" "project project project" "notice notice notice" "body body body" "privacy privacy privacy" "delivery clear send"}
+.layout-timeline{grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto auto;grid-template-areas:"header header header" "capture capture capture" "project project project" "notice notice notice" "body body body" "privacy privacy privacy" "delivery clear send" "version version version"}
 .layout-timeline .console-title{grid-area:header}
 .layout-timeline .grip,.layout-timeline #tray-toggle{display:none}
 .layout-timeline .capture-split{grid-area:capture}
@@ -101,6 +101,10 @@
 .layout-timeline #drafts:empty{display:none}
 .layout-timeline #privacy-warning{grid-area:privacy}
 .layout-timeline .delivery{grid-area:delivery}
+#console-footer{display:flex;justify-content:flex-end;margin:0;padding:0;min-height:0;background:none;font-size:10.5px;color:#7f8aa3}
+.layout-timeline #console-footer{grid-area:version}
+.layout-pill #console-footer{display:none}
+.layout-pill.tray-open #console-footer{display:flex;grid-area:version}
 .layout-timeline #clear{grid-area:clear}
 .layout-timeline #send{grid-area:send;min-width:52px}
 .layout-timeline.settings-open > :not(.console-title):not(#settings){display:none}
@@ -126,7 +130,7 @@
 .layout-pill #notice{grid-area:notice;align-self:center;white-space:nowrap;text-overflow:ellipsis;max-height:none;padding:0 4px;font-size:10.5px}
 .layout-pill #send{grid-area:send;align-self:center;border-radius:15px;min-height:30px;padding:3px 12px}
 .layout-pill .project-location,.layout-pill .delivery,.layout-pill #console-body,.layout-pill #privacy-warning,.layout-pill #clear{display:none}
-.layout-pill.tray-open{grid-template-rows:38px auto minmax(0,1fr) auto;grid-template-areas:"name capture meter notice shortcut gear send close" "project project project project delivery delivery delivery delivery" "body body body body body body body body" "privacy privacy privacy privacy privacy privacy clear clear"}
+.layout-pill.tray-open{grid-template-rows:38px auto minmax(0,1fr) auto auto;grid-template-areas:"name capture meter notice shortcut gear send close" "project project project project delivery delivery delivery delivery" "body body body body body body body body" "privacy privacy privacy privacy privacy privacy clear clear" "version version version version version version version version"}
 .layout-pill.tray-open .project-location,.layout-pill.tray-open .delivery{display:flex;-webkit-app-region:no-drag}
 .layout-pill.tray-open .project-location{grid-area:project}
 .layout-pill.tray-open .delivery{grid-area:delivery;justify-content:flex-end}
