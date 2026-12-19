@@ -179,6 +179,9 @@
 .popup-actions button{font-size:12px;padding:5px 10px}
 #detail-status{flex:1;font-size:11px}
 #detail-done{margin-left:auto}
+.transparent #note{position:absolute;z-index:1}
+.transparent #note .drag{-webkit-app-region:no-drag}
+#mark-canvas{pointer-events:none}
 /* Live marking overlay: switch between Area and Freehand while marking */
 #desktop-hint .kind-toggle{display:inline-flex;gap:4px;margin-left:10px;vertical-align:middle}
 #desktop-hint .kind-toggle button{pointer-events:auto;font-size:12px;padding:2px 9px;-webkit-app-region:no-drag}

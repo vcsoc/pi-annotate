@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+
+- Keep the note above overlapping highlights, including full-screen selections, so you can type, save, or cancel without restarting Annotate or losing earlier drafts.
+
 ## 0.9.2
 
 - The Console shows the Annotate version in a footer, and in the Settings credit line.

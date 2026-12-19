@@ -76,6 +76,29 @@ test('cropped-mark image is refused and the old retake entry survives a failed s
   assert.equal((await c.invoke('add', [{ image: png(), comment: 'Correct whole app' }])).count, 1);
   assert.equal(c.evaluate('drafts[0].id'), 'old'); assert.equal(c.evaluate('drafts[0].comment'), 'Correct whole app');
 });
+test('overlapping highlights share the note window; cancelling keeps the batch', async () => {
+  const area = { x: -1920, y: 20, width: 1920, height: 1060 };
+  const c = controller({ workAreas: async () => [area] });
+  const old = { id: 'old', image: png(), comment: 'Keep me' };
+  c.seed('old', [old]);
+  c.evaluate('note.on = () => {}; windowFor = (page, title, bounds) => { opened.push({ page, bounds }); return note; };');
+  c.context.opened = [];
+  c.context.region = { ...area, width: 1918, height: 1058 };
+  await c.evaluate('openLiveNote(region)');
+  assert.deepEqual(c.context.opened.map(w => w.page), ['note']);
+  assert.deepEqual({ ...c.context.opened[0].bounds }, { ...area, height: 1058 });
+  assert.equal(c.evaluate('frozen.noteBounds.x'), -340);
+  await c.invoke('cancel');
+  assert.equal(c.evaluate('drafts[0]'), old);
+  assert.equal(c.evaluate('frozen'), undefined);
+});
+test('an adjacent note still leaves the separate highlight click-through', async () => {
+  const c = controller({ workAreas: async () => [{ x: 0, y: 0, width: 1920, height: 1080 }] });
+  c.seed(); c.context.opened = [];
+  c.evaluate('note.on = () => {}; windowFor = (page, title, bounds, passive = false) => { opened.push([page, passive]); return note; };');
+  await c.evaluate('openLiveNote({ x: 30, y: 40, width: 100, height: 100 })');
+  assert.deepEqual(c.context.opened.map(w => [...w]), [['mark', true], ['note', false]]);
+});
 test('cancel during asynchronous validation cannot replace an existing annotation', async () => {
   const c = controller(), old = { id: 'old', image: png(), comment: 'Keep me' }; c.seed('old', [old]);
   const saving = c.invoke('add', [{ image: png(), comment: 'Must not replace' }]);

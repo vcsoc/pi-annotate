@@ -138,13 +138,15 @@ async function relayoutConsole() {
 }
 function status(message) { lastNotice = String(message); if (toolbar && !toolbar.isDestroyed()) toolbar.webContents.send('notice', message); }
 function windowFor(page, title, bounds = { width: TOOLBAR_WIDTH, height: TOOLBAR_HEIGHT }, passive = false) {
+  const combined = page === 'note' && Boolean(frozen?.combinedBounds);
+  const transparent = passive || combined || page === 'desktop';
   const consoleWindow = page === 'toolbar';
   const inactiveSelector = process.platform === 'darwin' && page === 'desktop';
   if (consoleWindow) bounds = initialConsoleBounds;
   // On wlroots, map with fixed-size hints so the Console never joins the tiling
   // layout. The placement controller restores interactive resizing after float.
   const fixed = !consoleWindow || Boolean(backend) || settings.consoleLayout === 'pill';
-  const win = new BrowserWindow({ ...bounds, ...(process.platform === 'linux' ? { type: 'dialog' } : process.platform === 'darwin' ? { type: 'panel', acceptFirstMouse: true } : {}), useContentSize: true, minWidth: fixed ? bounds.width : Math.min(320, bounds.width), minHeight: fixed ? bounds.height : Math.min(360, bounds.height), ...(fixed ? { maxWidth: bounds.width, maxHeight: bounds.height } : {}), frame: false, show: false, enableLargerThanScreen: page === 'desktop', resizable: !fixed, maximizable: false, fullscreenable: false, alwaysOnTop: true, transparent: Boolean(backend) || passive || page === 'desktop', backgroundColor: passive || page === 'desktop' ? '#00000000' : '#161b26', hasShadow: false, focusable: !passive && !inactiveSelector, skipTaskbar: passive || page === 'desktop', autoHideMenuBar: true, title, webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
+  const win = new BrowserWindow({ ...bounds, ...(process.platform === 'linux' ? { type: 'dialog' } : process.platform === 'darwin' ? { type: 'panel', acceptFirstMouse: true } : {}), useContentSize: true, minWidth: fixed ? bounds.width : Math.min(320, bounds.width), minHeight: fixed ? bounds.height : Math.min(360, bounds.height), ...(fixed ? { maxWidth: bounds.width, maxHeight: bounds.height } : {}), frame: false, show: false, enableLargerThanScreen: combined || page === 'desktop', resizable: !fixed, maximizable: false, fullscreenable: false, alwaysOnTop: true, transparent: Boolean(backend) || transparent, backgroundColor: transparent ? '#00000000' : '#161b26', hasShadow: false, focusable: !passive && !inactiveSelector, skipTaskbar: passive || page === 'desktop', autoHideMenuBar: true, title, webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   windows.add(win);
   if (consoleWindow) {
     consoleState = consolePlacement(win, {
@@ -184,7 +186,7 @@ function windowFor(page, title, bounds = { width: TOOLBAR_WIDTH, height: TOOLBAR
     else if (passive || inactiveSelector || backend === 'hyprland') win.showInactive();
     else { win.show(); win.focus(); }
   });
-  win.loadFile(join(__dirname, 'index.html'), { query: { page } });
+  win.loadFile(join(__dirname, 'index.html'), { query: combined ? { page, combined: '1' } : { page } });
   return win;
 }
 function authorize(event) { if (![...windows].some(win => !win.isDestroyed() && win.webContents === event.sender && event.senderFrame === win.webContents.mainFrame)) throw new Error('Untrusted window'); }
@@ -213,8 +215,18 @@ async function openLiveNote(region) {
   if (quitting || captureAbort?.signal.aborted) throw new Error('Capture cancelled');
   frozen.noteBounds = placeNote(region, areas);
   frozen.markBounds = region;
-  markWindow = windowFor('mark', 'Annotate Highlight', region, true);
-  noteWindow = windowFor('note', 'Annotate Note', frozen.noteBounds);
+  // Separate always-on-top surfaces can map in either order on Wayland.
+  // When they overlap, keep the highlight behind the form in one renderer.
+  const note = frozen.noteBounds;
+  const x = Math.min(region.x, note.x), y = Math.min(region.y, note.y);
+  const width = Math.max(region.x + region.width, note.x + note.width) - x;
+  const height = Math.max(region.y + region.height, note.y + note.height) - y;
+  if (width < region.width + note.width && height < region.height + note.height) {
+    frozen.combinedBounds = { x, y, width, height };
+  } else {
+    markWindow = windowFor('mark', 'Annotate Highlight', region, true);
+  }
+  noteWindow = windowFor('note', 'Annotate Note', frozen.combinedBounds || note);
   const win = noteWindow; win.on('closed', () => { if (noteWindow === win) finishCapture('Capture cancelled. Existing annotations were kept.'); });
 }
 async function selectOnDesktop(kind, backdrop, { signal = captureAbort.signal, canPause = false } = {}) {

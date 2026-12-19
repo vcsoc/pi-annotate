@@ -6,7 +6,6 @@ const api = window.annotate;
 const $ = id => document.getElementById(id);
 const page = new URLSearchParams(location.search).get('page');
 const section = $(page); if (section) section.hidden = false;
-document.documentElement.classList.toggle('transparent', page === 'mark' || page === 'desktop');
 const report = error => { const target = page === 'desktop' ? $('desktop-status') : $('note-status') || $(page === 'overlay' ? 'selection-status' : page === 'portal' ? 'portal-status' : page === 'sources' ? 'sources-status' : page === 'popup' ? 'detail-status' : 'notice'); if (target) target.textContent = error?.message || String(error); };
 const action = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(report));
 window.addEventListener('unhandledrejection', event => { event.preventDefault(); report(event.reason); });
@@ -66,11 +65,17 @@ if (page === 'desktop') {
     else if (!drawing && !isPausing(e) && (e.key === 'a' || e.key === 'f')) void api.desktopKind(e.key === 'a' ? 'rectangle' : 'freehand').catch(report);
   });
 }
-if (page === 'mark') {
-  const capture = await api.frozen(), canvas = $('mark-canvas'), ctx = canvas.getContext('2d');
-  const render = () => { const scale = Math.min(1, 1920 / Math.max(innerWidth, innerHeight)); canvas.width = Math.round(innerWidth * scale); canvas.height = Math.round(innerHeight * scale); drawMark(ctx, capture.kind, capture.liveMarkPoints || [[0, 0], [1, 1]], canvas.width, canvas.height); };
-  new ResizeObserver(render).observe(document.body); render();
+function showHighlight(capture) {
+  const canvas = $('mark-canvas'), ctx = canvas.getContext('2d');
+  const render = () => {
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const scale = Math.min(1, 1920 / Math.max(width, height));
+    canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+    drawMark(ctx, capture.kind, capture.liveMarkPoints || [[0, 0], [1, 1]], canvas.width, canvas.height);
+  };
+  new ResizeObserver(render).observe(canvas); render();
 }
+if (page === 'mark') showHighlight(await api.frozen());
 
 if (page === 'toolbar') {
   let state, selectedId, refreshing = false, again = false, changingTarget = false, settingsSaving = false, appliedDefault, appliedKind, layout, trayOpen = false;
@@ -514,6 +519,17 @@ function installNote(container, getCapture) {
 }
 if (page === 'note') {
   const capture = await api.frozen(); if (!capture?.points) throw new Error('No marked application');
+  if (capture.combinedBounds) {
+    const { x, y } = capture.combinedBounds;
+    for (const [id, bounds] of [['mark-canvas', capture.markBounds], ['note', capture.noteBounds]]) {
+      Object.assign($(id).style, {
+        left: (bounds.x - x) + 'px', top: (bounds.y - y) + 'px',
+        width: bounds.width + 'px', height: bounds.height + 'px',
+      });
+    }
+    $('mark').hidden = false;
+    showHighlight(capture);
+  }
   installNote($('note'), () => capture);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') void api.cancel().catch(report); });
 }
